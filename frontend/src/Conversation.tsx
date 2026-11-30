@@ -149,6 +149,12 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       provider_timeout:["Speech recognition took too long. You can retry this recording.","आवाज़ पहचानने में देर हुई। यही रिकॉर्डिंग फिर भेज सकते हैं।"],
       speech_failed:["Speech service unavailable. Retry this step.","आवाज़ सेवा उपलब्ध नहीं है। इस चरण को फिर आज़माएँ।"],
     };
+    if (publicDemo && (code === "provider_auth" || code === "provider_response_invalid"))
+      return t("Online speech recognition is unavailable. You can continue with the keyboard.", "ऑनलाइन आवाज़ पहचान उपलब्ध नहीं है। आप लिखकर जारी रख सकते हैं।");
+    if (code === "demo_capacity")
+      return t("The public demo has reached a usage limit. Try again later.", "सार्वजनिक डेमो की उपयोग सीमा पूरी हुई। बाद में कोशिश करें।");
+    if (code === "demo_credits")
+      return t("The online speech service is unavailable. Try again later.", "ऑनलाइन आवाज़ सेवा उपलब्ध नहीं है। बाद में कोशिश करें।");
     const pair = messages[code];
     if (pair) return t(...pair);
     return t("This step didn’t finish. Use the recovery options below.", "यह चरण पूरा नहीं हुआ। नीचे दिए विकल्पों से आगे बढ़ें।");
@@ -172,7 +178,7 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       setFallback(() => availableFallback);
       if (error instanceof SpeechFailure && error.waitMs) setRetryUntil(Date.now() + error.waitMs);
       const regional = currentLanguage.current.input === "mr-IN" || currentLanguage.current.input === "bn-IN";
-      setMessage(regional && error instanceof SpeechFailure && error.code === "provider_auth"
+      setMessage(!publicDemo && regional && error instanceof SpeechFailure && error.code === "provider_auth"
         ? t("Online recognition is unavailable for this language. If you switch to local practice, use Hindi or English.","इस भाषा की ऑनलाइन पहचान उपलब्ध नहीं है। स्थानीय अभ्यास में हिंदी या अंग्रेज़ी चुनें।")
         : explanation(error));
       localFallback.current = undefined;
@@ -434,7 +440,9 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       }}>
         <label>{t("Worker code","अभ्यास कोड")} <input value={alias} placeholder="W123" required maxLength={16} onChange={event => { initialKey.current = ""; setAlias(event.target.value.trim().toUpperCase()); }} /></label>
         <label className="consent"><input type="checkbox" checked={consent} onChange={event => { allowPlayback.current = event.target.checked; setConsent(event.target.checked); }} />
-          {t("I agree to use the microphone, send audio and conversation text to Sarvam, and save the transcript here for supervisor review.","मैं माइक्रोफ़ोन का उपयोग करने, ऑडियो और बातचीत का संदर्भ Sarvam को भेजने और समीक्षा के लिए बातचीत का पाठ इस कंप्यूटर पर रखने की अनुमति देता हूँ।")}</label>
+          {publicDemo
+            ? t("I agree to send audio and text to Sarvam and save a temporary transcript in this demo for supervisor review.", "मैं ऑडियो और पाठ Sarvam को भेजने और पर्यवेक्षक की समीक्षा के लिए इस डेमो में अस्थायी प्रतिलेख रखने की अनुमति देता हूँ।")
+            : t("I agree to use the microphone, send audio and conversation text to Sarvam, and save the transcript here for supervisor review.","मैं माइक्रोफ़ोन का उपयोग करने, ऑडियो और बातचीत का संदर्भ Sarvam को भेजने और समीक्षा के लिए बातचीत का पाठ इस कंप्यूटर पर रखने की अनुमति देता हूँ।")}</label>
         {(!ready || !consent) && <small>{!ready ? t("Enter your worker ID (2–16 letters, numbers or dashes).","अपना पहचान कोड डालें (2–16 अक्षर, अंक या डैश)।") : t("Give consent to start.","शुरू करने के लिए अनुमति दें।")}</small>}
         <button className="conversation-primary" disabled={!consent || !ready}>{t("Start conversation","बातचीत शुरू करें")}</button>
         <button type="button" disabled={!consent || !ready} onClick={() => {
