@@ -1,0 +1,14 @@
+# Agent operating instructions
+
+This is an original solo hackathon prototype, BolSuraksha. The official constraints in RULES.md take priority over our proposed design. Work in small, testable increments and keep all source in the repository. Read the handoff documents before changing code. Ask only if blocked by a decision that cannot be made safely; proceed with stated assumptions otherwise.
+
+## Hard constraints
+- `docker compose up --build` from a fresh clone must start the main screen without `.env` or secret keys. No mandatory paid API, external database, login or manual provisioning. Default standalone core should actually work using a local model; if unavailable, report it accurately and preserve the UI.
+- Real microphone input, actual transcription, real spoken output, real rubric evaluation and real persisted session records. Never fake AI calls, scores, recordings, timings or test results. Sample data is explicitly labelled. Test fixtures cannot masquerade as live recognition.
+- No external API keys in client bundles, README, commits, logs, videos or prompts. Optional keys only on server via env. Avoid logging raw audio or worker answers. No public sharing without owner approval. No unsafe instructions: demo content is fictional, not qualified safety guidance. Never certify safety or worker competence. Require qualified human review for real-world use.
+- Accessibility and voice-first flows over decorative work. No microphone listening when TTS is playing. Stop recording on navigation/cancel. Always provide explicit recording indicators and consent.
+- Do not claim a worker misunderstood when ASR is uncertain; mark unresolved. Never score pronunciation, literacy or grammar. A critical missing/uncertain item cannot be marked understood. The rule-based matcher is conservative and limited, not semantic AI; label it. All worker assessments remain human-review-required.
+- Keep dependencies small, pinned, documented and licensed. Write meaningful original code exceeding 300 lines without counting generated files, vendor assets, comments or blank padding. No unnecessary enterprise features. No deployment charges or public publishing without approval.
+
+## Engineering procedure
+Inspect environment and files; state plan and exact next gate. Make changes, run tests, inspect actual output, then report what passed/failed/not run. Maintain docs/BUILD_LOG.md, docs/TEST_RESULTS.md, docs/DECISION_LOG.md, docs/KNOWN_LIMITATIONS.md. Include commands, actual output snippets, dates, hardware/browser, timings and source file changes; do not invent evidence. Update README and keep the app runnable after each commit. Prefer incremental Git commits. Before each phase check `git status` and review diffs; do not overwrite owner changes. Do not mark a phase complete if its required gate is untested or failed.

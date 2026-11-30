@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    environment:
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      BOLSURAKSHA_DB: /data/bolsuraksha.sqlite3
+    volumes:
+      - training-data:/data
+    ports:
+      - "127.0.0.1:3000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+volumes:
+  training-data:
