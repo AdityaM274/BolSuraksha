@@ -17,7 +17,7 @@ SESSION_HOURS = 6
 TURN_LIMIT = 14 if ENABLED else 30
 OWNER = ContextVar("demo_owner", default="")
 COOKIE = "__Host-bolsuraksha"
-BUDGET = min(120, max(0, int(os.getenv("BOLSURAKSHA_DEMO_BUDGET", "120"))))
+BUDGET = max(0, int(os.getenv("BOLSURAKSHA_DEMO_BUDGET", "360")))
 BUSY = 0
 WINDOW = 0
 COUNTS = {}
@@ -27,6 +27,8 @@ STARTED = time.time()
 def spend():
     if not ENABLED:
         return
+    if time.time() >= int(os.getenv("BOLSURAKSHA_DEMO_EXPIRES_AT", str(int(STARTED + 86400)))):
+        raise HTTPException(503, {"code":"demo_capacity", "message":"The public demo window has ended.", "retryable":False})
     with sqlite3.connect(DB_PATH, timeout=5) as connection:
         connection.execute("CREATE TABLE IF NOT EXISTS provider_budget (id INTEGER PRIMARY KEY, used INTEGER NOT NULL)")
         connection.execute("INSERT OR IGNORE INTO provider_budget VALUES (1, 0)")
@@ -34,7 +36,7 @@ def spend():
             "UPDATE provider_budget SET used=used+1 WHERE id=1 AND used<?", (BUDGET,)
         )
         if updated.rowcount != 1:
-            raise HTTPException(429, "The public demo has reached its speech and conversation limit.")
+            raise HTTPException(429, {"code": "demo_capacity", "message": "The public demo has reached its provider allowance.", "retryable": False})
 
 
 def reject(status, code, message):
@@ -75,7 +77,9 @@ async def protect(request, call_next):
             return reject(403, "visitor_required", "Reload the demo before trying again.")
         raw_cookie = secrets.token_urlsafe(32)
     owner = hashlib.sha256(raw_cookie.encode()).hexdigest()
-    if api and path != "/api/capabilities":
+    # Finalization and report retrieval remain available without a paid provider.
+    needs_provider = path.startswith("/api/speech/") or path == "/api/conversations"
+    if api and needs_provider:
         expires = int(os.getenv("BOLSURAKSHA_DEMO_EXPIRES_AT", str(int(STARTED + 86400))))
         if time.time() >= expires or not os.getenv("SARVAM_API_KEY", "").strip():
             return reject(503, "demo_unavailable", "The public demo is currently unavailable.")
@@ -103,7 +107,7 @@ async def protect(request, call_next):
         global_count = COUNTS.get("", 0)
         count = COUNTS.get(owner, 0)
         if global_count >= 120 or count >= 35 or BUSY >= 5:
-            return reject(429, "demo_capacity", "The demo is busy. Please retry in a minute.")
+            return reject(429, "demo_rate_limit", "The demo is busy. Please retry in a minute.")
         COUNTS[""] = global_count + 1
         COUNTS[owner] = count + 1
         BUSY += 1

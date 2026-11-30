@@ -558,7 +558,8 @@ def learning_report(record, objectives):
         "uncertain": [key for key in remaining if key[0] in discussed],
         "corrected_misunderstandings": corrected,
         "worker_alias": record["worker_alias"], "module_id": record["module_id"],
-        "objectives_discussed": dialogue["discussed"], "evidence": evidence,
+        "objectives_discussed": dialogue["discussed"], "topics_taught": dialogue.get("taught", []),
+        "objectives_deferred": dialogue.get("deferred", []), "evidence": evidence,
         "remaining": remaining, "unresolved_questions": questions,
         "contradictions": current_conflicts, "deferred_assessments": deferred,
         "unverified_corrections": unverified_corrections, "human_review_required": True,
@@ -617,7 +618,9 @@ def conversation_turn(session_id: UUID, payload: ConversationTurn):
             "action": payload.action, "output_locale": payload.output_language,
             "topic": selected["title"], "reference": selected["concepts"],
             "objectives": prompt_objectives, "evidence": dialogue["evidence"],
-            "focus": dialogue.get("focus", "A"), "turn_number": len(dialogue["turns"]) + 1,
+            "focus": dialogue.get("focus", "A"), "objective": dialogue.get("objective"),
+            "taught": dialogue.get("taught", []), "deferred": dialogue.get("deferred", []),
+            "attempts": dialogue.get("learning_attempts", {}), "turn_number": len(dialogue["turns"]) + 1,
             "history": [{"worker": item["worker"], "instructor": item["spoken"], "locale": item.get("output_language")} for item in dialogue["turns"][-8:]],
         }
         try:
@@ -639,6 +642,9 @@ def conversation_turn(session_id: UUID, payload: ConversationTurn):
             dialogue["evidence"], turn["observations"], turn["intent"], len(dialogue["turns"])
         )
         dialogue["focus"] = turn.get("focus", dialogue.get("focus", "A"))
+        for field, target in (("objective", "objective"), ("taught", "taught"), ("deferred", "deferred"), ("attempts", "learning_attempts")):
+            if field in turn:
+                dialogue[target] = turn[field]
         discussed = (["A"] if payload.action == "open" else []) + turn["discussed"]
         discussed += [item["concept"][0] for item in turn["observations"]]
         dialogue["discussed"] = list(dict.fromkeys([*dialogue["discussed"], *discussed]))

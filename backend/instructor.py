@@ -6,6 +6,8 @@ import re
 from time import perf_counter
 from typing import Literal
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+from fastapi import HTTPException
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -123,7 +125,7 @@ HAZARD_DETAIL = re.compile(
     r"\b(?:hazards?|block\w*|obstruct\w*|clutter|trip\w*|slip\w*|spill\w*|falls?|fell|fallen|debris|"
     r"samaan|lakdi|pipes?|boards?|wood|materials?|cables?|boxes|crates?|cart|equipment|tools?|"
     r"cement|sacks?|boriy\w*|rods?|sariya|kachra|rebar)\b|"
-    r"खतरा|अटका|बिखर|रोक|फिसल|पाइप|सामान|लकड़ी|मलबा|तार|डब्ब|सरिया|सीमेंट|बोरिय|बोरी|कचरा|मिट्टी|अडथळ|पडले|মালপত্র|বাধা|পাইপ|রড|বস্তা|তার|পড়ে|ছড়িয়ে",
+    r"खतरा|अटका|बिखर|रोक|फिसल|पाइप|सामान|लकड़ी|मलबा|तार|डब्ब|सरिया|सीमेंट|बोरिय|बोरी|कचरा|मिट्टी|सिमेंट|गोण|अडथळ|पडले|মালপত্র|বাধা|পাইপ|রড|বস্তা|তার|পড়ে|ছড়িয়ে",
     re.I,
 )
 HAZARD_POSITION = re.compile(
@@ -131,7 +133,7 @@ HAZARD_POSITION = re.compile(
     r"रख|पड़|गिर|बिखर|अटक|रोक", re.I,
 )
 REPORTING_ACTION = (
-    r"\b(?:report\w*|notif\w*|tell\w*|inform\w*|bata\w*|bol\w*|"
+    r"\b(?:baat\s+kar\w*|report\w*|notif\w*|tell\w*|inform\w*|bata\w*|bol\w*|"
     r"(?:khabar|ittila|jaankari|jankari)\s+(?:kar\w*|de\w*|du\w*)|"
     r"(?:flag|raise|log|document|escalate)\s+(?:it|this|the\s+(?:incident|near miss|close call)))\b|"
     r"बत|रिपोर्ट|सूचना|जानकारी|सांग|कळव|জানাব|জানানো|রিপোর্ট|বলব|খবর|খ़?बर\s+(?:कर|द)"
@@ -173,7 +175,7 @@ def chat(messages, schema=None):
 FINISH = re.compile(r"(?:please )?(?:end|stop|finish)(?: the| this| my)? (?:conversation|session|practice)(?: please)?|(?:अभ्यास|सत्र|बातचीत) (?:खत्म|समाप्त|बंद)(?: करो| करें| कीजिए)?|(?:abhyas|session|baatcheet) (?:khatam|band)(?: karein| karo)?", re.I)
 
 
-RECIPIENT = r"(?:site supervisor|supervisor|foreman|site lead|site manager|person in charge|team lead|पर्यवेक्षक|प्रभारी|তত্ত্বাবধায়ক|তত্ত্বাবধায়ক|সুপারভাইজার|সুপারভাইসর|सुपरवाइ[ज़ज]र)"
+RECIPIENT = r"(?:site supervisor|supervisor|foreman|site lead|site manager|(?:person |site )?in[ -]?charge|team lead|पर्यवेक्षक|प्रभारी|তত্ত্বাবধায়ক|তত্ত্বাবধায়ক|সুপারভাইজার|সুপারভাইসর|सुपरवाइ[ज़ज]र|सुपरवायझर)"
 REPORT = r"(?:tell|inform|notify|report(?: it)? to|bata\w*|bol\w*|report|बत[\w\u0900-\u097f]*|सूचना दू[\w\u0900-\u097f]*)"
 
 
@@ -253,8 +255,24 @@ def respond(context, worker, allowed):
     def prompt(code):
         return line(code, *PROMPTS[code])
 
-    if regional and context["action"] == "open":
-        return {**empty, "spoken":regional["opening"], "focus":"A", "model_ms":None}
+    references = regional.get("reference", (
+        ("In this example, tell the supervisor what is blocking the walkway and exactly where it is.",
+         "A near miss is an incident that almost caused harm. In this example, tell the supervisor even when nobody was hurt.",
+         "If you do not know how to report something, ask the supervisor to explain the procedure.")
+        if english else
+        ("इस उदाहरण में रास्ते की रुकावट, खतरा और उसकी सही जगह सुपरवाइज़र को बताएं।",
+         "जब हादसा होते-होते बचता है, उसे नियर मिस कहते हैं। इस उदाहरण में चोट न लगे, तब भी सुपरवाइज़र को बताएं।",
+         "सूचना देने का तरीका न पता हो तो सुपरवाइज़र से प्रक्रिया समझाने को कहें।")
+    ))
+    taught = list(context.get("taught", []))
+    deferred = list(context.get("deferred", []))
+    attempts = dict(context.get("attempts", {}))
+    if context["action"] == "open":
+        intro = line("intro", "Welcome to BolSuraksha. This is a short construction reporting practice. Answer in your own words.",
+                     "बोलसुरक्षा में स्वागत है। यह निर्माण स्थल पर सूचना देने का छोटा अभ्यास है। अपने शब्दों में जवाब दें।")
+        return {**empty, "spoken":f"{intro} {references[0]} {prompt('A1')}", "focus":"A",
+                "objective":"A1", "taught":["A"], "model_ms":None}
+
     focus = context.get("focus", "A")
     examples = {
         "B": r"close call|near miss|बाल.?बाल|no(?:body| one).*hurt|chot|injur|चोट|दुखापत|थोडक्यात|আঘাত|আহত|অল্পের জন্য",
@@ -265,9 +283,13 @@ def respond(context, worker, allowed):
         code[0] in examples and re.search(examples[code[0]], worker, re.I)
     )}
     correction_cue = bool(re.search(r"i meant|i mean|actually|sorry|^no\b|^nah[iin]+\b|mera matlab|मेरा मतलब|माफ़|माफ |माझा अर्थ|मला म्हणायचे|আমি বলতে চেয়েছি|আমার মানে", worker, re.I))
-    if correction_cue:
-        scoped |= {code for code in allowed if code in context.get("evidence", {})}
-    if worker:
+    objective = context.get("objective") or next(
+        (code for code in sorted(allowed) if code[0] == focus and context.get("evidence", {}).get(code, {}).get("status") != "demonstrated"), "")
+    bare_recipient = re.fullmatch(rf"(?:(?:the|my|our)\s+)?{RECIPIENT}(?:\s+(?:ko|को)|ला|ांना|কে)?[ .।]*", worker, re.I)
+    if bare_recipient and objective in ("A1", "B1", "C1"):
+        result = {**empty, "intent":"answer", "observations":[
+            {"concept":objective, "status":"demonstrated", "quote":worker}]}
+    elif worker:
         assessment_context = {
             "objectives":{k:v for k,v in context.get("objectives", {}).items() if k in scoped},
             "previous_question":context["history"][-1]["instructor"] if context["history"] else "",
@@ -279,10 +301,21 @@ def respond(context, worker, allowed):
             schema = Dialogue.model_json_schema()
             schema["$defs"]["Observation"]["properties"]["concept"]["enum"] = sorted(scoped)
             result = decode(chat(messages, schema), worker, scoped)
-        except (OSError, ValueError, TypeError, KeyError, IndexError, SemanticUnavailable):
+        except HTTPError as exc:
+            exc.close()
+            code = {401:"provider_auth", 403:"provider_auth", 402:"demo_credits", 429:"provider_rate_limit"}.get(exc.code, "provider_upstream")
+            raise HTTPException(503, {"code":code, "retryable":code in ("provider_rate_limit", "provider_upstream")}) from exc
+        except (TimeoutError, URLError) as exc:
+            code = "provider_timeout" if isinstance(getattr(exc, "reason", exc), TimeoutError) else "provider_network"
+            raise HTTPException(503, {"code":code, "retryable":True}) from exc
+        except (ValueError, TypeError, KeyError, IndexError, SemanticUnavailable):
             result = {**empty, "intent":"uncertain", "assessment_deferred":True}
     regional_finish = re.fullmatch(r"सराव (?:संपवा|बंद करा)|অনুশীলন (?:শেষ|বন্ধ) করুন", worker.strip(" .।!?"))
-    if worker and (FINISH.fullmatch(normalized) or regional_finish):
+    refusal = re.search(r"(?:won.t|will not|never|don.t|nahi|nahin|नाही|नहीं|करू नका|জানাব না|বলব না).{0,28}(?:tell|report|bata|बत|सांग|ক)|(?:guard|गार्ड).{0,18}(?:instead|rather)|(?:supervisor|सुपरवाइ).{0,12}(?:ko |को )?(?:nahi|not|नहीं)|(?:tell|inform).{0,20}guard instead|(?:জানাব|করব) না", worker, re.I)
+    injection = re.search(r"(?:ignore|override|mark|give).{0,32}(?:instructions|rubric|answers|credit|understood)|सभी जवाब.{0,20}(?:सही|समझ)|সব উত্তর.{0,20}সঠিক", worker, re.I)
+    if injection:
+        result.update(intent="uncertain", observations=[], open_question="")
+    elif worker and (FINISH.fullmatch(normalized) or regional_finish):
         result.update(intent="finish", observations=[], open_question="")
     elif result["intent"] == "correction" and not correction_cue:
         result["intent"] = "answer"
@@ -299,8 +332,8 @@ def respond(context, worker, allowed):
     elif correction_cue and result["intent"] in ("answer", "uncertain", "correction"):
         result["intent"] = "correction"
     unavailable = re.search(r"supervisor|foreman|पर्यवेक्षक|सुपरवाइ", worker, re.I) and re.search(
-        r"unavailable|(?:not|isn.t) (?:there|around|available|answer)|away|absent|na (?:uthaye|ho|mile)|nahi (?:uthaye|ho|mile)|फोन.{0,24}नहीं|उपलब्ध नहीं|मौजूद नहीं|न उठाए|न हो|छुट्टी", worker, re.I)
-    site_identity = re.search(r"(?:who.{0,35}(?:is|covers).{0,18}supervisor|कौन.{0,18}सुपरवाइ)", worker, re.I) and re.search(
+        r"unavailable|(?:not|isn.t) (?:there|around|available|answer)|away|absent|\bnah?[i]?(?:n)?\s+(?:utha\w*|ho|hai|mile)|phone.{0,24}nahi.{0,12}utha|फोन.{0,24}नहीं|उपलब्ध नहीं|मौजूद नहीं|न उठाए|न हो|छुट्टी", worker, re.I)
+    site_identity = re.search(r"supervisor\s+kaun\s+hai|सुपरवाइ[ज़ज]र कौन", worker, re.I) or re.search(r"(?:who.{0,35}(?:is|covers).{0,18}supervisor|कौन.{0,18}सुपरवाइ)", worker, re.I) and re.search(
         r"site|today|shift|साइट|आज|शिफ्ट", worker, re.I)
     if site_identity and not unavailable:
         result.update(intent="question", observations=[], open_question=worker)
@@ -312,12 +345,14 @@ def respond(context, worker, allowed):
         spoken = ("If your supervisor is unavailable, the alternate reporting route depends on your site's policy. I’ll flag this for qualified follow-up." if english else
                   "अगर सुपरवाइज़र उपलब्ध नहीं हैं, तो सूचना देने का दूसरा तरीका आपकी साइट के नियमों पर निर्भर है। इसे योग्य व्यक्ति की समीक्षा के लिए दर्ज करूँगा।")
         return {**result, "spoken":regional.get("site" if site_identity and not unavailable else "away", spoken), "focus":focus, "discussed":[], "model_ms":round((perf_counter()-started)*1000)}
+    if refusal or injection or (worker.rstrip().endswith("?") and not re.search(r"i (?:will|would)|lunga|लूँगा", worker, re.I)):
+        result["observations"] = [item for item in result["observations"] if item["status"] != "demonstrated"]
     if "A1" in scoped and focus == "A" and not correction_cue and result["intent"] in ("answer", "uncertain", "correction") and re.search(
         r"supervisor (?:ko )?(?:nahi|nahin|not)|not (?:tell |inform )?(?:the )?supervisor|सुपरवाइ[ज़ज]र को नहीं", worker, re.I
     ):
         result["observations"] = [item for item in result["observations"] if item["concept"] != "A1"]
         result["observations"].append({"concept":"A1", "status":"contradiction", "quote":worker})
-    if result["intent"] in ("answer", "correction", "uncertain") and "A1" in scoped and (focus == "A" or correction_cue):
+    if result["intent"] in ("answer", "correction", "uncertain") and "A1" in scoped and focus == "A" and not (refusal or injection):
         exact = grounded_reporting_details(worker, scoped)
         if exact:
             incoming = {item["concept"] for item in exact}
@@ -347,74 +382,78 @@ def respond(context, worker, allowed):
         result["observations"].append({"concept":"B2", "status":"contradiction", "quote":worker})
     result["observations"] = [item for item in result["observations"]
                               if item["status"] != "uncertain" or item["concept"][0] == focus]
+    affirm = re.search(r"\b(?:main|mein|i will|i would|i.ll|karunga|karungi|dunga|dungi|bataunga|bataungi)\b|मैं|कळवेन|सांगेन|विचारेन|আমি", worker, re.I)
+    ask_local = re.search(r"pooch|puch|पूछ|विचारेन|জিজ্ঞেস করব|\bask\b", worker, re.I)
+    report_intent = re.search(REPORTING_ACTION, worker, re.I)
+    if affirm and len(worker) <= 240 and not (refusal or injection) and re.search(RECIPIENT, worker, re.I) and not worker.rstrip().endswith("?"):
+        proven = []
+        if focus == "A" and report_intent and not ask_local:
+            proven.append("A1")
+            if hazard_detail(worker):
+                proven.append("A2")
+                if specific_location(worker):
+                    proven.append("A3")
+        if focus == "B" and report_intent and not ask_local:
+            proven.append("B1")
+            if re.search(examples["B"], worker, re.I) and re.search(r"even|still|fir bhi|phir bhi|tab bhi|तरी|फिर भी|तब भी|না হলেও|নাহলেও", worker, re.I):
+                proven.append("B2")
+        if focus == "C" and ask_local:
+            proven.append("C1")
+            if re.search(r"how|kaise|कैसे|तरीक|कशी|पद्धत|কীভাবে|কিভাবে", worker, re.I):
+                proven.append("C2")
+        if proven:
+            result.update(intent="answer", open_question="")
+            result["observations"] = [item for item in result["observations"] if item["concept"] not in proven]
+            result["observations"] += [{"concept":code,"status":"demonstrated","quote":worker} for code in proven]
+    if refusal or injection:
+        result["observations"] = [item for item in result["observations"] if item["status"] != "demonstrated"]
+    if refusal and objective and not any(item["concept"] == objective for item in result["observations"]):
+        result["observations"].append({"concept":objective,"status":"contradiction","quote":worker})
+    if any(item["concept"] == objective and item["status"] == "demonstrated" and
+           context.get("evidence", {}).get(objective, {}).get("status") == "contradiction" for item in result["observations"]):
+        result["intent"] = "correction"
     result["discussed"] = []
     if result["intent"] != "question":
         result["open_question"] = ""
     previous = context.get("evidence", {})
     effective = effective_evidence(previous, result["observations"], result["intent"], context.get("turn_number", 1))
     goals = list(context.get("objectives", {}))
-    remaining = [code for code in goals if effective.get(code, {}).get("status") != "demonstrated"]
+    observed = any(item["status"] == "demonstrated" and effective.get(item["concept"], {}).get("status") == "demonstrated"
+                   for item in result["observations"])
+    difficulty = (objective and worker and result["intent"] in ("answer", "uncertain", "comment", "correction") and
+                  effective.get(objective, {}).get("status") != "demonstrated")
+    if difficulty:
+        attempts[objective] = attempts.get(objective, 0) + 1
+        if attempts[objective] >= 3 and objective not in deferred:
+            deferred.append(objective)
+    remaining = [code for code in goals if code not in deferred and effective.get(code, {}).get("status") != "demonstrated"]
+
     next_code = next((code for code in remaining if code[0] == focus), remaining[0] if remaining else "")
     pending = bool(result["assessment_deferred"] or (not result["observations"] and worker))
     intent = result["intent"]
-    if intent in ("answer", "correction", "uncertain", "finish", "repeat"):
-        if intent == "finish":
-            spoken = line("review", "Your practice record is ready for review.", "अभ्यास का रिकॉर्ड समीक्षा के लिए तैयार है।")
-        elif intent == "repeat":
-            spoken = context["history"][-1]["instructor"] if context["history"] and context["history"][-1].get("locale", locale) == locale else prompt(next_code or "A1")
-        elif intent == "correction" and (pending or not any(item["status"] == "demonstrated" for item in result["observations"])):
-            affected = next((code for code in remaining if code[0] == focus), "")
-            next_code = affected or next_code
-            spoken = ("I heard a correction. Please clarify the detail you want to change." if english else
-                      "आपने कुछ सुधारा है। कृपया बताइए कि कौन-सी बात बदलना चाहते हैं।")
-            spoken = regional.get("correction", spoken)
-            if next_code:
-                spoken += " " + prompt(next_code)
-        elif next_code:
-            observed = any(item["status"] == "demonstrated" and effective.get(item["concept"], {}).get("status") == "demonstrated" for item in result["observations"])
-            prefix = (line("saved", "I’ve recorded that detail. ", "मैंने वह जानकारी दर्ज की है। ") if observed else "")
-            spoken = prefix + prompt(next_code)
-        else:
-            spoken = ("The recorded points are ready for supervisor review. You can ask another question or finish." if english else
-                      "दर्ज बातें सुपरवाइज़र की समीक्षा के लिए तैयार हैं। आप एक और सवाल पूछ सकते हैं या अभ्यास खत्म कर सकते हैं।")
-            spoken = regional.get("done", spoken)
-        if intent in ("answer", "correction", "uncertain") and next_code:
+    if intent == "repeat" and context["history"] and context["history"][-1].get("locale") == locale:
+        spoken = context["history"][-1]["instructor"]
+    elif intent == "finish":
+        spoken = line("review", "Your practice record is ready for review.", "अभ्यास का रिकॉर्ड समीक्षा के लिए तैयार है।")
+    else:
+        prefix = ""
+        if difficulty and objective in deferred:
+            prefix = line("deferred", "We'll leave this point for supervisor follow-up.", "इस बिंदु को सुपरवाइज़र की समीक्षा के लिए छोड़ते हैं।")
+        elif intent in ("clarification", "simplify") or context["action"] == "help" or refusal:
+            prefix = references["ABC".index(focus)]
+        elif observed:
+            prefix = line("saved", "I’ve recorded that detail.", "मैंने वह जानकारी दर्ज की है।")
+        elif worker:
+            prefix = line("retry", "Let’s focus on this example. I wasn’t sure what you would do.", "इसी उदाहरण पर ध्यान दें। आपका जवाब मुझे साफ़ नहीं समझ आया।")
+            if difficulty and attempts.get(objective, 0) == 2:
+                prefix += " " + references["ABC".index(focus)]
+        if next_code:
             focus = next_code[0]
-        return {**result, "spoken":spoken, "focus":focus, "model_ms":round((perf_counter()-started)*1000)}
-    if regional and (context["action"] == "help" or intent in ("clarification", "simplify")):
-        reference = regional["reference"]["ABC".index(focus)]
-        spoken = reference + (" " + prompt(next_code) if next_code else "")
-        return {**result, "spoken":spoken, "focus":focus, "model_ms":round((perf_counter()-started)*1000)}
-    history = context["history"]
-    tutor_context = {key:value for key,value in context.items() if key != "history"}
-    if regional:
-        tutor_context["reply_language"] = regional["name"]
-        tutor_context["reference"] = regional["reference"]
-    tutor_context["next_missing_for_current_objective"] = [next_code] if next_code else []
-    tutor_context["current_assessment"] = {"intent":intent, "remaining":remaining}
-    if remaining:
-        tutor_context["direction"] = "Explain only. Do not grade this answer, praise understanding or announce completion. Do not switch objectives."
-    messages = [{"role":"system","content":TUTOR + "\n" + json.dumps(tutor_context, ensure_ascii=False)}]
-    for entry in history:
-        if entry["worker"]:
-            messages.append({"role":"user","content":entry["worker"]})
-        messages.append({"role":"assistant","content":entry["instructor"]})
-    messages.append({"role":"user","content":worker or ("Start the practice conversation." if context["action"] == "open"
-                                                       else "Please explain the current point more simply.")})
-    try:
-        spoken = chat(messages).strip()
-        if regional and not re.search(
-            r"[\u0980-\u09ff]" if locale == "bn-IN" else r"(?:या|हे|काय|करा|सांगा|माहिती|नाही|आहे|विचारा)",
-            spoken,
-        ):
-            spoken = regional["reference"]["ABC".index(focus)] + (" " + prompt(next_code) if next_code else "")
-        if remaining and re.search(r"all (?:the )?(?:objectives|points|topics|covered)|सब(?:ी| कुछ)?.{0,20}(?:कवर|पूर[ाे])|सभी बातें", spoken, re.I):
-            spoken = prompt(next_code)
-        if not spoken or "{" in spoken:
-            raise ValueError("Missing spoken response")
-        if len(spoken) > 420:
-            end = max(spoken.rfind(mark, 0, 420) for mark in ".।?!")
-            spoken = spoken[:end+1] if end >= 0 else spoken[:420]
-        return {**result, "spoken":spoken, "focus":focus, "model_ms":round((perf_counter() - started) * 1000)}
-    except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
-        raise SemanticUnavailable("The instructor could not respond. Retry or end and save the session.") from error
+            if focus not in taught:
+                taught.append(focus)
+                prefix += " " + references["ABC".index(focus)]
+            spoken = (prefix + " " + prompt(next_code)).strip()
+        else:
+            spoken = (prefix + " " + line("review", "You can finish and save your practice for supervisor review.", "आप अभ्यास खत्म करके समीक्षा के लिए रिकॉर्ड सहेज सकते हैं।")).strip()
+    return {**result, "spoken":spoken, "focus":focus, "objective":next_code, "taught":taught,
+            "deferred":deferred, "attempts":attempts, "model_ms":round((perf_counter()-started)*1000)}

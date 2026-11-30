@@ -21,10 +21,17 @@ export async function request<T>(path: string, signal?: AbortSignal, data?: unkn
     headers: data === undefined ? {} : { "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }).catch(error => {
+    if (signal?.aborted) throw error;
+    throw new SpeechFailure(timeout.aborted ? "provider_timeout" : "provider_network", true);
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null);
-    throw new Error(typeof result?.detail === "string" ? result.detail : "Could not contact the instructor. Please retry.");
+    const structured = result?.error ?? result?.detail;
+    if (typeof structured?.code === "string") {
+      throw new SpeechFailure(structured.code, structured.retryable === true, structured.code === "demo_rate_limit" ? 15000 : 0);
+    }
+    throw new SpeechFailure(response.status >= 500 ? "provider_upstream" : "request_failed", response.status >= 500);
   }
   return response.json();
 }
@@ -76,6 +83,7 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
   const [fallback, setFallback] = useState<Work>();
   const [canRetry, setCanRetry] = useState(true);
   const [retryUntil, setRetryUntil] = useState(0);
+  const retryCount = useRef(0);
   const [playbackPaused, setPlaybackPaused] = useState(false);
   const resumeAudio = useRef<(() => void) | undefined>(undefined);
   const localFallback = useRef<Work | undefined>(undefined);
@@ -139,6 +147,7 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       playback:["Playback was interrupted. Resume to hear the instructor.","ऑडियो बीच में रुका। फिर शुरू करके प्रशिक्षक को सुनें।"],
       no_speech:["I couldn’t hear clear speech. Try speaking again.","आवाज़ साफ़ नहीं सुनाई दी। फिर से बोलें।"],
       provider_rate_limit:["Speech recognition is busy. Retry when the button becomes available.","आवाज़ पहचानने की सेवा व्यस्त है। बटन उपलब्ध होने पर फिर कोशिश करें।"],
+      demo_rate_limit:["Too many requests. Pause briefly before retrying.","बहुत अधिक अनुरोध हैं। थोड़ी देर रुककर फिर कोशिश करें।"],
       speech_busy:["Speech recognition is busy. Retry shortly.","आवाज़ पहचानने की सेवा व्यस्त है। थोड़ी देर में फिर कोशिश करें।"],
       provider_auth:["Online speech recognition is unavailable. Try local recognition for this recording.","ऑनलाइन आवाज़ पहचान उपलब्ध नहीं है। इस रिकॉर्डिंग के लिए स्थानीय पहचान आज़माएँ।"],
       provider_audio_rejected:["This recording couldn’t be read. Try speaking again.","यह रिकॉर्डिंग पढ़ी नहीं जा सकी। फिर से बोलें।"],
@@ -152,7 +161,7 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
     if (publicDemo && (code === "provider_auth" || code === "provider_response_invalid"))
       return t("Online speech recognition is unavailable. You can continue with the keyboard.", "ऑनलाइन आवाज़ पहचान उपलब्ध नहीं है। आप लिखकर जारी रख सकते हैं।");
     if (code === "demo_capacity")
-      return t("The public demo has reached a usage limit. Try again later.", "सार्वजनिक डेमो की उपयोग सीमा पूरी हुई। बाद में कोशिश करें।");
+      return t("The public demo has used its speech allowance. You can end and save this session.", "सार्वजनिक डेमो की उपयोग सीमा पूरी हुई। बाद में कोशिश करें।");
     if (code === "demo_credits")
       return t("The online speech service is unavailable. Try again later.", "ऑनलाइन आवाज़ सेवा उपलब्ध नहीं है। बाद में कोशिश करें।");
     const pair = messages[code];
@@ -160,7 +169,8 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
     return t("This step didn’t finish. Use the recovery options below.", "यह चरण पूरा नहीं हुआ। नीचे दिए विकल्पों से आगे बढ़ें।");
   }
 
-  function run(work: Work) {
+  function run(work: Work, retry = false) {
+    retryCount.current = retry ? retryCount.current + 1 : 0;
     operation.current?.abort();
     const controller = new AbortController();
     operation.current = controller;
@@ -173,7 +183,8 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       setLevel(0);
       const blocked = error instanceof SpeechFailure && !error.retryable;
       setStage("Error");
-      setCanRetry(!blocked);
+      setCanRetry(!blocked && retryCount.current < 2);
+      setClosing(false);
       const availableFallback = localFallback.current;
       setFallback(() => availableFallback);
       if (error instanceof SpeechFailure && error.waitMs) setRetryUntil(Date.now() + error.waitMs);
@@ -264,7 +275,8 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       signal.throwIfAborted();
       if (result.status === "pending_review") {
         setClosing(true);
-        await execute(playback(result.turn.spoken, body.output_language, true), signal);
+        setMessage(t("Practice saved for supervisor review.", "अभ्यास पर्यवेक्षक की समीक्षा के लिए सहेज लिया गया।"));
+        setStage("Finished");
         return;
       }
       const spoken = result.turn.assessment_deferred
@@ -466,7 +478,7 @@ export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, s
       {stage === "Thinking" && <p>{t("Preparing the next response…","अगला जवाब तैयार हो रहा है…")}</p>}
       {stage === "Finished" && <button onClick={onClose}>{t("View learning record","अभ्यास का रिकॉर्ड देखें")}</button>}
       {stage !== "Finished" && <div className="training-actions">
-        {stage === "Paused" || stage === "Error" ? <button disabled={(!consent && !closing) || !canRetry || !!retryUntil} onClick={() => { if (playbackPaused) { resumeAudio.current?.(); return; } keyboard.current = false; run(resumeWork.current ?? listen); }}>{stage === "Error" ? t("Retry","फिर कोशिश करें") : t("Resume","फिर शुरू करें")}</button>
+        {stage === "Paused" || stage === "Error" ? <button disabled={(!consent && !closing) || !canRetry || !!retryUntil} onClick={() => { if (playbackPaused) { resumeAudio.current?.(); return; } keyboard.current = false; run(resumeWork.current ?? listen, stage === "Error"); }}>{stage === "Error" ? t("Retry","फिर कोशिश करें") : t("Resume","फिर शुरू करें")}</button>
           : <button onClick={stop}>{t("Pause","रोकें")}</button>}
         {stage === "Error" && !canRetry && consent && !closing && <button onClick={() => run(listen)}>{t("Speak again","फिर बोलें")}</button>}
         {stage === "Error" && fallback && consent && <button onClick={() => run(fallback)}>{t("Recognize this recording locally","इस रिकॉर्डिंग की स्थानीय पहचान करें")}</button>}

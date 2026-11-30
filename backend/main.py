@@ -202,10 +202,11 @@ async def transcribe_audio(request: Request, provider: Provider = "local", local
         if not text:
             raise AudioError(422, "no_speech", "No clear speech was heard.")
     except HTTPException as exc:
-        return error(exc.status_code, "demo_capacity", str(exc.detail), True)
+        return error(exc.status_code, exc.detail["code"], exc.detail["message"], exc.detail["retryable"])
     except HTTPError as exc:
         if public_demo.ENABLED and exc.code == 402:
-            return error(503, "demo_credits", "Speech service credits are exhausted. Try again later.")
+            exc.close()
+            return error(503, "demo_credits", "Speech service credits are exhausted.")
         upstream = exc.code
         retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
         exc.close()
@@ -266,10 +267,15 @@ async def synthesize_audio(payload: Playback):
         wav = (await asyncio.to_thread(sarvam.synthesize, payload.text, payload.locale) if payload.provider == "sarvam"
                else await asyncio.to_thread(synthesize, voice, payload.text))
     except HTTPException as exc:
-        return error(exc.status_code, "demo_capacity", str(exc.detail), True)
+        return error(exc.status_code, exc.detail["code"], exc.detail["message"], exc.detail["retryable"])
     except HTTPError as exc:
-        if public_demo.ENABLED and exc.code in (402, 429):
-            return error(503, "demo_credits", "Speech service capacity is unavailable. Try again later.", True)
+        exc.close()
+        if public_demo.ENABLED and exc.code == 402:
+            return error(503, "demo_credits", "Speech service credits are exhausted.")
+        if public_demo.ENABLED and exc.code == 429:
+            return error(429, "provider_rate_limit", "Speech service is temporarily busy.", True)
+        if public_demo.ENABLED and exc.code in (401, 403):
+            return error(503, "provider_auth", "Speech service is unavailable.")
         return error(503, "enhanced_failed", "Playback could not be generated. Try again.", True)
     except Exception:
         log.error("Speech synthesis failed provider=%s locale=%s", payload.provider, payload.locale)
