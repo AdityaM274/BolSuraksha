@@ -6,6 +6,7 @@ import { Conversation, type Locale } from "./Conversation";
 import { LearningReports } from "./LearningReports";
 
 type Capabilities = {
+  mode?: "local" | "public_demo";
   asr_available: boolean;
   tts_available: boolean;
   model_status: string;
@@ -414,6 +415,7 @@ function App() {
     };
   }, []);
 
+  const demo = capabilities?.mode === "public_demo";
   const cloud = !!capabilities?.sarvam_configured && !localPractice && !providerCheck && !showReports;
   const regionalOptions: Locale[] = cloud ? capabilities?.conversation_locales?.filter(locale => locale === "mr-IN" || locale === "bn-IN") ?? [] : [];
   const labels = {"mr-IN":"Marathi (beta)", "bn-IN":"Bengali (beta)", "hi-IN":"Hindi", "en-IN":"English"};
@@ -452,7 +454,7 @@ function App() {
         </select>
       </label>
       {regionalOptions.length > 0 && <p>{t("मराठी और बंगाली बीटा हैं। ये ऑनलाइन बातचीत के लिए उपलब्ध हैं।","Marathi and Bengali are in beta and available in online conversation.")}</p>}
-      {(!capabilities?.sarvam_configured || localPractice) && <>
+      {capabilities && !demo && (!capabilities.sarvam_configured || localPractice) && <>
       <label>{t("जवाब कैसे जाँचें","Transcript review")}
         <select value={prefs.transcript} onChange={event => setPrefs({...prefs, transcript: event.target.value as Preferences["transcript"]})}>
           <option value="native">{t("मूल लिपि और ऑडियो","Original script and audio")}</option>
@@ -480,9 +482,11 @@ function App() {
       <SpeechLab key={"conversation-check-" + prefs.input + prefs.provider} scope="provider-check" prompt="" onTranscript={() => {}}
         prefs={prefs} capabilities={capabilities} readinessError={readinessError} /></section>}
     {showReports && <LearningReports ui={prefs.ui} />}
+    {demo && <p role="status">{t("सार्वजनिक डेमो। निजी जानकारी न दें।", "Public demo. Use a sample code and leave out personal information.")}</p>}
+    {demo && !capabilities?.sarvam_configured && <p role="alert">Cloud practice is temporarily unavailable. Please try again later.</p>}
     {capabilities?.sarvam_configured && !localPractice && !providerCheck && !showReports &&
-      <Conversation ui={prefs.ui} input={input} output={output} silenceMs={silenceMs} sensitivity={sensitivity} localAvailable={capabilities.asr_available} onClose={() => setShowReports(true)} />}
-    {(!capabilities?.sarvam_configured || localPractice) && !showReports && <>
+      <Conversation publicDemo={demo} ui={prefs.ui} input={input} output={output} silenceMs={silenceMs} sensitivity={sensitivity} localAvailable={capabilities.asr_available} onClose={() => setShowReports(true)} />}
+    {capabilities && !demo && (!capabilities.sarvam_configured || localPractice) && !showReports && <>
     {!!capabilities && !capabilities.sarvam_configured && <p>Cloud conversation is unavailable here. Local practice is available below.</p>}
     <p className="readiness-status" role="status">
       {readinessError ? t("आवाज़ सेवा से संपर्क नहीं हो सका।","Speech readiness could not be checked.") :
@@ -511,9 +515,11 @@ function App() {
           <option value={0.024}>{t("शोर वाली जगह","Noisy room")}</option>
         </select>
       </label>
+      {!demo && <>
       <p>Cloud conversation uses Sarvam for speech and instruction. Local practice uses the existing settings.</p>
       <button onClick={() => { if (!localPractice) setPrefs({...prefs, provider:"local"}); setLocalPractice(value => !value); setShowReports(false); setProviderCheck(false); }}>{localPractice ? "Open conversation practice" : "Open local practice"}</button>
       <button onClick={toggleSpeechDiagnostics}>{providerCheck ? "Close diagnostics" : "Speech diagnostics"}</button>
+      </>}
       </>}
       <button onClick={() => { setShowReports(value => !value); setProviderCheck(false); }}>{showReports ? "Close learning reports" : "Learning reports"}</button>
     </details>

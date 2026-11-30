@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: bolsuraksha-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.cloud
+    healthCheckPath: /api/health
+    autoDeployTrigger: off
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false

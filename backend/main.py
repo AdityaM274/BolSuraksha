@@ -15,12 +15,13 @@ from time import perf_counter
 from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import sarvam
+from backend import public_demo
 from backend.locales import LOCAL_LOCALES, SARVAM_LOCALES, SpeechLocale
 from backend.speech import AudioError, diagnostics, prepare_audio, transcribe
 from backend.training import initialize, router
@@ -82,6 +83,9 @@ async def lifespan(app: FastAPI):
     app.state.tts = {}
     app.state.asr_busy = False
     app.state.tts_busy = False
+    if public_demo.ENABLED:
+        yield
+        return
     loader = asyncio.create_task(asyncio.to_thread(load_model, app)) if MODEL_PATH.is_dir() else None
     voice_loader = asyncio.create_task(asyncio.to_thread(load_voices, app))
     try:
@@ -106,6 +110,8 @@ def error(status: int, code: str, message: str, retryable: bool = False) -> JSON
 
 @app.middleware("http")
 async def protect_local_requests(request: Request, call_next):
+    if public_demo.ENABLED:
+        return await public_demo.protect(request, call_next)
     # Compose exposes a local shared installation with one supervisor database.
     api = request.scope["path"].startswith("/api/")
     origin = request.headers.get("origin")
@@ -132,7 +138,7 @@ def health() -> dict:
 @app.get("/api/capabilities")
 def capabilities() -> dict:
     return {
-        "mode": "local",
+        "mode": "public_demo" if public_demo.ENABLED else "local",
         "asr_available": app.state.model_status == "ready",
         "tts_available": "hi-IN" in app.state.tts,
         "voice_locales": sorted(app.state.tts),
@@ -145,6 +151,8 @@ def capabilities() -> dict:
 
 @app.post("/api/speech/transcribe")
 async def transcribe_audio(request: Request, provider: Provider = "local", locale: SpeechLocale = "hi-IN"):
+    if public_demo.ENABLED and provider != "sarvam":
+        return error(503, "local_unavailable", "Local recognition is unavailable in the public demo.")
     request_id = uuid4().hex
     started = perf_counter()
     stage = "upload"
@@ -193,7 +201,11 @@ async def transcribe_audio(request: Request, provider: Provider = "local", local
                 else await asyncio.to_thread(transcribe, waveform, app.state.model, locale))
         if not text:
             raise AudioError(422, "no_speech", "No clear speech was heard.")
+    except HTTPException as exc:
+        return error(exc.status_code, "demo_capacity", str(exc.detail), True)
     except HTTPError as exc:
+        if public_demo.ENABLED and exc.code == 402:
+            return error(503, "demo_credits", "Speech service credits are exhausted. Try again later.")
         upstream = exc.code
         retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
         exc.close()
@@ -253,6 +265,12 @@ async def synthesize_audio(payload: Playback):
     try:
         wav = (await asyncio.to_thread(sarvam.synthesize, payload.text, payload.locale) if payload.provider == "sarvam"
                else await asyncio.to_thread(synthesize, voice, payload.text))
+    except HTTPException as exc:
+        return error(exc.status_code, "demo_capacity", str(exc.detail), True)
+    except HTTPError as exc:
+        if public_demo.ENABLED and exc.code in (402, 429):
+            return error(503, "demo_credits", "Speech service capacity is unavailable. Try again later.", True)
+        return error(503, "enhanced_failed", "Playback could not be generated. Try again.", True)
     except Exception:
         log.error("Speech synthesis failed provider=%s locale=%s", payload.provider, payload.locale)
         return error(503, "enhanced_failed" if payload.provider == "sarvam" else "playback_failed", "Playback could not be generated. Try again.", True)

@@ -64,15 +64,15 @@ function release(stream: MediaStream) {
   stream.getTracks().forEach(track => track.stop());
 }
 
-export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, sensitivity = 0.012, localAvailable, onClose }: {
-  input: Locale; output: Locale; ui: "en" | "hi"; silenceMs?: number; sensitivity?: number; localAvailable?: boolean; onClose: () => void;
+export function Conversation({ input, output, ui, silenceMs = DEFAULT_SILENCE, sensitivity = 0.012, localAvailable, publicDemo, onClose }: {
+  input: Locale; output: Locale; ui: "en" | "hi"; silenceMs?: number; sensitivity?: number; localAvailable?: boolean; publicDemo?: boolean; onClose: () => void;
 }) {
   const t = (en: string, hi: string) => ui === "hi" ? hi : en;
   const statusNames = { Ready:"तैयार", Permission:"माइक्रोफ़ोन की अनुमति", Listening:"सुन रहा है", Detected:"आवाज़ मिल रही है", Sending:"रिकॉर्डिंग भेज रहा है", "Local recognition":"स्थानीय पहचान चल रही है", Thinking:"जवाब तैयार हो रहा है",
     Speaking:"बोल रहा है", Paused:"रुका हुआ", Error:"दिक्कत", Finished:"अभ्यास पूरा" };
   const [stage, setStage] = useState<Stage>("Ready");
   const [consent, setConsent] = useState(false);
-  const [alias, setAlias] = useState("");
+  const [alias, setAlias] = useState(publicDemo ? "DEMO" : "");
   const [fallback, setFallback] = useState<Work>();
   const [canRetry, setCanRetry] = useState(true);
   const [retryUntil, setRetryUntil] = useState(0);

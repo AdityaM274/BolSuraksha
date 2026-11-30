@@ -65,3 +65,9 @@ Without credentials, `docker compose up` still opens the original local practice
 ## Marathi and Bengali conversation preview
 
 With Sarvam configured, the hands-free conversation offers Marathi and Bengali beta input and output in **Language**. Choose speech input and spoken output separately. Switch between turns to keep the session and its evidence. **Repeat** plays the last response in its original language. Hindi and English remain available in local practice. The Marathi and Bengali preview uses the existing cloud provider; if it is unavailable, local practice remains available in Hindi and English. Native-speaker microphone acceptance is pending.
+
+## Hosted demonstration
+
+The Render Free blueprint builds `Dockerfile.cloud`. Set `SARVAM_API_KEY` in the Render dashboard as a secret environment variable and use the service's HTTPS URL. The service uses its own ephemeral SQLite database and browser-scoped demo records. Use sample worker codes only. Hindi/Hinglish and English are supported. Marathi and Bengali are beta. Render Free can sleep when idle and can clear the demo data on restart or redeployment. The hosted image requires Sarvam for conversation. Use root Docker Compose for local, keyless practice.
+
+The public demo caps each instance at 120 upstream attempts and expires after 24 hours per process start by default. For a fixed shutoff across restarts, set `BOLSURAKSHA_DEMO_EXPIRES_AT` to an absolute Unix timestamp and set a separate spend limit with your speech provider if available. The application is a training prototype and requires supervisor review. It cannot certify competence or authorize hazardous work.

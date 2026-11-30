@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend import public_demo
 from backend.locales import REGIONAL
 from backend.semantic import MODEL, SemanticUnavailable
 
@@ -161,6 +162,7 @@ def chat(messages, schema=None):
             "name":"dialogue_assessment", "strict":True, "schema":schema}}
     request = Request("https://api.sarvam.ai/v1/chat/completions", data=json.dumps(data).encode(),
                       headers={"api-subscription-key":key, "Content-Type":"application/json"})
+    public_demo.spend()
     with urlopen(request, timeout=6) as response:
         content = json.loads(response.read(64_001))["choices"][0]["message"]["content"]
     if not isinstance(content, str):

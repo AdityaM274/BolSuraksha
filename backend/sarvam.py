@@ -7,6 +7,7 @@ import wave
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+from backend import public_demo
 from backend.speech import SAMPLE_RATE
 
 
@@ -22,6 +23,7 @@ def post(path, payload, content_type):
             "Accept": "application/json",
         },
     )
+    public_demo.spend()
     with urlopen(request, timeout=25) as response:
         data = response.read(6_000_001)
     if len(data) > 6_000_000:

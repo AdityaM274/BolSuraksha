@@ -6,7 +6,7 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
@@ -15,10 +15,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.locales import REGIONAL, SpeechLocale
-from backend import instructor, semantic
+from backend import instructor, public_demo, semantic
 
 router = APIRouter(prefix="/api")
-DB = Path(os.getenv("BOLSURAKSHA_DB", "bolsuraksha.sqlite3"))
+DB = Path(public_demo.DB_PATH) if public_demo.ENABLED else Path(os.getenv("BOLSURAKSHA_DB", "bolsuraksha.sqlite3"))
 MODULE = {
     "id": "mock-orientation", "version": 1, "locale": "hi-IN",
     "title": "अभ्यास परिचय", "demo_only": True,
@@ -98,11 +98,21 @@ def initialize():
                 updated_at TEXT NOT NULL, record TEXT NOT NULL
             )
         """)
+        if public_demo.ENABLED and "owner" not in {row[1] for row in connection.execute("PRAGMA table_info(training_sessions)")}:
+            connection.execute("ALTER TABLE training_sessions ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
+
+
+def owner_filter():
+    if public_demo.ENABLED:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=public_demo.SESSION_HOURS)).isoformat()
+        return " AND owner=? AND updated_at>=?", (public_demo.OWNER.get(), cutoff)
+    return "", ()
 
 
 def get_record(connection, session_id: UUID):
+    scope, values = owner_filter()
     row = connection.execute(
-        "SELECT record FROM training_sessions WHERE id=?", (str(session_id),),
+        "SELECT record FROM training_sessions WHERE id=?" + scope, (str(session_id), *values),
     ).fetchone()
     if not row:
         raise HTTPException(404, "Session not found")
@@ -110,9 +120,10 @@ def get_record(connection, session_id: UUID):
 
 
 def save(connection, record):
+    scope, values = owner_filter()
     record["updated_at"] = now()
-    connection.execute("UPDATE training_sessions SET record=?, updated_at=? WHERE id=?",
-                       (json.dumps(record, ensure_ascii=False), record["updated_at"], record["id"]))
+    connection.execute("UPDATE training_sessions SET record=?, updated_at=? WHERE id=?" + scope,
+                       (json.dumps(record, ensure_ascii=False), record["updated_at"], record["id"], *values))
     return record
 
 
@@ -270,22 +281,32 @@ def module(module_id: str):
 
 @router.get("/sessions")
 def sessions():
+    scope, values = owner_filter()
     with db() as connection:
         return [json.loads(row[0]) for row in connection.execute(
-            "SELECT record FROM training_sessions ORDER BY updated_at DESC LIMIT 30")]
+            "SELECT record FROM training_sessions WHERE 1=1" + scope + " ORDER BY updated_at DESC LIMIT 30", values)]
 
 
 @router.post("/sessions", status_code=201)
 def create(payload: Setup):
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute("SELECT record FROM training_sessions WHERE creation_key=?",
-                                 (str(payload.idempotency_key),)).fetchone()
+        scope, values = owner_filter()
+        creation_key = str(payload.idempotency_key)
+        if public_demo.ENABLED:
+            creation_key = public_demo.OWNER.get() + ":" + creation_key
+            connection.execute("DELETE FROM training_sessions WHERE updated_at<?", (values[1],))
+        row = connection.execute("SELECT record FROM training_sessions WHERE creation_key=?" + scope,
+                                 (creation_key, *values)).fetchone()
         if row:
             record = json.loads(row[0])
             if record["worker_alias"] != payload.worker_alias or record["module_id"] != payload.module_id:
                 raise HTTPException(409, "Session key already used")
             return record
+        if public_demo.ENABLED and connection.execute(
+            "SELECT COUNT(*) FROM training_sessions WHERE 1=1" + scope, values
+        ).fetchone()[0] >= 3:
+            raise HTTPException(429, "Delete a previous demo session before starting another.")
         selected = MODULES[payload.module_id]
         record = {
             "id": str(uuid4()), "module_id": selected["id"], "module_version": selected["version"],
@@ -293,9 +314,12 @@ def create(payload: Setup):
             "status": "briefing", "concept_index": 0, "attempts": [], "skipped": [],
             "review": None, "created_at": now(), "updated_at": now(),
         }
-        connection.execute("INSERT INTO training_sessions VALUES (?, ?, ?, ?)", (
-            record["id"], str(payload.idempotency_key), record["updated_at"], json.dumps(record),
-        ))
+        fields = (record["id"], creation_key, record["updated_at"], json.dumps(record))
+        if public_demo.ENABLED:
+            connection.execute("INSERT INTO training_sessions VALUES (?, ?, ?, ?, ?)",
+                               (*fields, public_demo.OWNER.get()))
+        else:
+            connection.execute("INSERT INTO training_sessions VALUES (?, ?, ?, ?)", fields)
         return record
 
 
@@ -479,7 +503,11 @@ def review(session_id: UUID, payload: Review):
 @router.delete("/sessions/{session_id}", status_code=204)
 def delete(session_id: UUID):
     with db() as connection:
-        connection.execute("DELETE FROM training_sessions WHERE id=?", (str(session_id),))
+        scope, values = owner_filter()
+        deleted = connection.execute("DELETE FROM training_sessions WHERE id=?" + scope,
+                                     (str(session_id), *values))
+        if public_demo.ENABLED and not deleted.rowcount:
+            raise HTTPException(404, "Session not found")
 
 # The conversation shares existing session storage and supervisor review.
 class ConversationTurn(BaseModel):
@@ -581,7 +609,7 @@ def conversation_turn(session_id: UUID, payload: ConversationTurn):
     closing = ("Your practice record is ready for supervisor review." if english else
                "आपका अभ्यास रिकॉर्ड पर्यवेक्षक की समीक्षा के लिए तैयार है।")
     closing = REGIONAL.get(payload.output_language, {}).get("review", closing)
-    if payload.action == "end" or len(dialogue["turns"]) >= 30:
+    if payload.action == "end" or len(dialogue["turns"]) >= public_demo.TURN_LIMIT - int(public_demo.ENABLED):
         turn = {"spoken": closing, "intent": "finish", "observations": [], "open_question": "",
                 "assessment_deferred": False, "model_ms": None, "discussed": []}
     else:
@@ -614,7 +642,7 @@ def conversation_turn(session_id: UUID, payload: ConversationTurn):
         discussed = (["A"] if payload.action == "open" else []) + turn["discussed"]
         discussed += [item["concept"][0] for item in turn["observations"]]
         dialogue["discussed"] = list(dict.fromkeys([*dialogue["discussed"], *discussed]))
-        if payload.action == "end" or len(dialogue["turns"]) > 30 or turn["intent"] == "finish":
+        if payload.action == "end" or len(dialogue["turns"]) >= public_demo.TURN_LIMIT + int(not public_demo.ENABLED) or turn["intent"] == "finish":
             record["status"] = "pending_review"
             record["learning_report"] = learning_report(record, objectives)
         if record["status"] != "pending_review":
